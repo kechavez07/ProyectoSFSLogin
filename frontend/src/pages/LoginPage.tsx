@@ -1,7 +1,18 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff, Mail, Lock, ArrowRight, Sparkles } from "lucide-react";
 import cosmicLandscape from "@/assets/cosmic-landscape.jpg";
+import FacialCaptureModal from "@/components/FacialCaptureModal";
+
+interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user_id: string;
+  message: string;
+  next_step: string;
+  facial_recognition_enabled: boolean;
+}
 
 const LoginPage = () => {
   const navigate = useNavigate();
@@ -11,6 +22,10 @@ const LoginPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [currentSlide, setCurrentSlide] = useState(0);
+  const [error, setError] = useState("");
+  const [showFacialModal, setShowFacialModal] = useState(false);
+  const [loginData, setLoginData] = useState<LoginResponse | null>(null);
+  const [isVerifyingFacial, setIsVerifyingFacial] = useState(false);
 
   const slides = [
     {
@@ -50,18 +65,76 @@ const LoginPage = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
     setIsLoading(true);
-    
-    // Simular login
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    
-    setIsLoading(false);
-    setIsExiting(true);
-    
-    // Transición animada al home
-    setTimeout(() => {
-      navigate("/home");
-    }, 400);
+
+    try {
+      const response = await fetch("http://localhost:8000/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: email,
+          password: password,
+        }),
+      });
+
+      const data: LoginResponse = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Error en el login");
+      }
+
+      // Credenciales válidas, guardar datos y mostrar modal de verificación facial
+      setLoginData(data);
+      setShowFacialModal(true);
+      setIsLoading(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error desconocido");
+      setIsLoading(false);
+    }
+  };
+
+  const handleFacialVerification = async (imageBase64: string) => {
+    if (!loginData) return;
+
+    setIsVerifyingFacial(true);
+
+    try {
+      const response = await fetch("http://localhost:8000/api/facial/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${loginData.access_token}`,
+        },
+        body: JSON.stringify({
+          image_base64: imageBase64,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Error en la verificación facial");
+      }
+
+      // Verificación exitosa, guardar token y navegar a home
+      localStorage.setItem("access_token", loginData.access_token);
+      localStorage.setItem("token_type", loginData.token_type);
+
+      setShowFacialModal(false);
+      setIsExiting(true);
+
+      // Transición animada al home
+      setTimeout(() => {
+        navigate("/home");
+      }, 400);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error en la verificación facial");
+    } finally {
+      setIsVerifyingFacial(false);
+    }
   };
 
   return (
@@ -160,6 +233,13 @@ const LoginPage = () => {
               Bienvenido de vuelta 
             </p>
           </div>
+
+          {/* Mensaje de error */}
+          {error && (
+            <div className="mb-6 opacity-0 animate-slide-up animation-fill-both p-4 bg-red-500/10 border border-red-500/20 rounded-lg">
+              <p className="text-red-500 text-sm">{error}</p>
+            </div>
+          )}
 
           {/* Formulario */}
           <form onSubmit={handleLogin} className="space-y-6">
@@ -263,9 +343,9 @@ const LoginPage = () => {
           {/* Link de registro */}
           <p className="text-center mt-8 text-muted-foreground opacity-0 animate-fade-in animation-delay-700 animation-fill-both">
             ¿No tienes cuenta?{" "}
-            <button className="text-coral font-semibold hover:underline transition-all">
+            <Link to="/register" className="text-coral font-semibold hover:underline transition-all">
               Regístrate
-            </button>
+            </Link>
           </p>
 
           {/* Iconos sociales */}
@@ -301,6 +381,17 @@ const LoginPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Modal de Verificación Facial */}
+      <FacialCaptureModal
+        isOpen={showFacialModal}
+        onCapture={handleFacialVerification}
+        onClose={() => setShowFacialModal(false)}
+        isLoading={isVerifyingFacial}
+        mode="verify"
+        title="Verificación Facial"
+        description="Por favor, mire directamente a la cámara y parpadee 3 veces para completar el login"
+      />
     </div>
   );
 };

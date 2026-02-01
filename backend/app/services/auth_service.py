@@ -3,8 +3,10 @@ from app.database import db
 from app.core.security import hash_password, verify_password, create_access_token
 from app.schemas.user_schema import UserRegisterSchema, UserLoginSchema
 from app.utils.validators import validate_email, validate_password_strength, validate_username
+from app.services.facial_recognition_service import FacialRecognitionService
 from datetime import timedelta, datetime, timezone
 import uuid
+import base64
 
 
 class AuthService:
@@ -75,6 +77,28 @@ class AuthService:
         # Guardar en Firestore
         db.collection("users").document(user_id).set(user_dict)
         
+        # Si se proporciona imagen facial, guardarla
+        if user_data.facial_image_base64:
+            try:
+                # Decodificar imagen base64
+                image_data = base64.b64decode(user_data.facial_image_base64)
+                
+                # Guardar imagen usando el servicio de reconocimiento facial
+                facial_service = FacialRecognitionService()
+                facial_service.save_facial_image(image_data, user_id)
+                
+                # Marcar que el usuario tiene reconocimiento facial habilitado
+                db.collection("users").document(user_id).update({
+                    "facial_recognition_enabled": True,
+                    "updated_at": datetime.now(timezone.utc)
+                })
+                
+                user_dict["facial_recognition_enabled"] = True
+                print(f"[FACIAL] Imagen facial guardada para usuario {user_id}")
+            except Exception as e:
+                print(f"[ERROR] No se pudo guardar imagen facial: {str(e)}")
+                # No lanzar excepción, permitir que el usuario continúe
+        
         # Retornar sin la contraseña hasheada
         user_dict.pop("hashed_password")
         return user_dict
@@ -127,7 +151,7 @@ class AuthService:
         return {
             "access_token": access_token,
             "token_type": "bearer",
-            "user": {
+            "user_data": {
                 "user_id": user_data["user_id"],
                 "email": user_data["email"],
                 "username": user_data["username"],

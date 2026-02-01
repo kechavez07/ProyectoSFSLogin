@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from app.schemas.facial_schema import (
     FacialCaptureSchema,
     FacialVerificationSchema,
@@ -48,6 +48,51 @@ async def capture_facial_image(
             "filepath": filepath
         }
     
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+@router.post("/capture-registration", response_model=dict)
+async def capture_facial_registration(
+    facial_data: FacialCaptureSchema,
+    user_id: str = Query(..., description="ID del usuario recién registrado"),
+):
+    """
+    Captura y guarda una imagen facial durante el registro (sin autenticación)
+    
+    Parámetros query:
+    - **user_id**: ID del usuario recién registrado
+    
+    Body:
+    - **image_base64**: Imagen en formato base64
+    - **description**: Descripción opcional de la captura
+    
+    Respuesta:
+    - **success**: Indicador de éxito
+    - **message**: Mensaje de respuesta
+    - **filepath**: Ruta del archivo guardado
+    """
+    try:
+        # Decodificar imagen base64
+        image_bytes = base64.b64decode(facial_data.image_base64)
+        
+        # Guardar imagen
+        filepath = facial_service.save_facial_image(
+            image_bytes,
+            user_id
+        )
+        
+        return {
+            "success": True,
+            "message": "Imagen facial capturada correctamente",
+            "filepath": filepath
+        }
+    
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
