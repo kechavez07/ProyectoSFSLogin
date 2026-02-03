@@ -114,7 +114,7 @@ const RegisterPage = () => {
     setError("");
 
     try {
-      // Ahora sí, registrar con la imagen facial capturada
+      // Registrar con la imagen facial capturada
       const registerResponse = await fetch("http://localhost:8000/api/auth/register", {
         method: "POST",
         headers: {
@@ -132,18 +132,27 @@ const RegisterPage = () => {
       const data: RegistrationResponse = await registerResponse.json();
 
       if (!registerResponse.ok) {
-        throw new Error(data.message || "Error en el registro");
+        // Manejo específico de errores
+        if (registerResponse.status === 409) {
+          throw new Error("El email o nombre de usuario ya está registrado. Intenta con otro.");
+        } else if (registerResponse.status === 400) {
+          throw new Error(data.message || "Datos inválidos. Verifica el formulario.");
+        } else {
+          throw new Error(data.message || "Error al registrar usuario");
+        }
       }
 
-      // Registro exitoso con captura facial
+      // ✅ Registro exitoso con captura facial
       setRegistrationData(data);
       setShowFacialModal(false);
       
       // Mostrar mensaje de éxito y redirigir a login
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      navigate("/", { state: { message: "Registro completado. Por favor, inicia sesión." } });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      navigate("/", { state: { message: "✅ Registro completado. Por favor, inicia sesión." } });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error al registrar usuario");
+      const errorMessage = err instanceof Error ? err.message : "Error al registrar usuario";
+      setError(errorMessage);
+      console.error("❌ Error en registro:", errorMessage);
     } finally {
       setIsSavingFacial(false);
     }
@@ -242,10 +251,16 @@ const RegisterPage = () => {
             </p>
           </div>
 
-          {/* Mensaje de error */}
+          {/* Mensaje de error - Mejorado */}
           {error && (
-            <div className="mb-6 opacity-0 animate-slide-up animation-fill-both p-4 bg-red-500/10 border border-red-500/20 rounded-lg">
-              <p className="text-red-500 text-sm">{error}</p>
+            <div className="mb-6 opacity-0 animate-slide-up animation-fill-both p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-start gap-3">
+              <svg className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+              </svg>
+              <div>
+                <p className="text-red-500 text-sm font-semibold">❌ Error</p>
+                <p className="text-red-500 text-sm mt-1">{error}</p>
+              </div>
             </div>
           )}
 
@@ -435,15 +450,15 @@ const RegisterPage = () => {
         </div>
       </div>
 
-      {/* Modal de Captura Facial */}
+      {/* Modal de Captura Facial - OBLIGATORIO para completar registro */}
       <FacialCaptureModal
         isOpen={showFacialModal}
         onCapture={handleFacialCapture}
         onClose={() => setShowFacialModal(false)}
         isLoading={isSavingFacial}
         mode="capture"
-        title="Registro Facial"
-        description="Por favor, mire directamente a la cámara y parpadee 3 veces para completar su registro"
+        title="📸 Registro Facial - Paso Obligatorio"
+        description="Por favor, mire directamente a la cámara y parpadee 3 veces para completar su registro de forma segura"
       />
     </div>
   );

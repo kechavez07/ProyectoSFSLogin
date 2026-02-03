@@ -83,15 +83,18 @@ const LoginPage = () => {
       const data: LoginResponse = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.message || "Error en el login");
+        throw new Error(data.message || "Credenciales inválidas. Por favor, verifica email y contraseña.");
       }
 
-      // Credenciales válidas, guardar datos y mostrar modal de verificación facial
+      // ✅ Credenciales válidas
+      // Ahora se REQUIERE verificación facial para completar el login
       setLoginData(data);
       setShowFacialModal(true);
       setIsLoading(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error desconocido");
+      const errorMessage = err instanceof Error ? err.message : "Error desconocido";
+      setError(errorMessage);
+      console.error("❌ Error en login:", errorMessage);
       setIsLoading(false);
     }
   };
@@ -100,6 +103,7 @@ const LoginPage = () => {
     if (!loginData) return;
 
     setIsVerifyingFacial(true);
+    setError("");
 
     try {
       const response = await fetch("http://localhost:8000/api/facial/verify", {
@@ -116,12 +120,20 @@ const LoginPage = () => {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Error en la verificación facial");
+        // Manejo detallado de errores
+        if (response.status === 401) {
+          throw new Error("Rostro no coincide. Por favor, intenta de nuevo.");
+        } else if (response.status === 400) {
+          throw new Error(data.detail || "Error en la detección del rostro. Por favor, asegúrate de estar mirando la cámara.");
+        } else {
+          throw new Error(data.detail || "Error en la verificación facial");
+        }
       }
 
-      // Verificación exitosa, guardar token y navegar a home
+      // ✅ Verificación exitosa - Guardar token y navegar
       localStorage.setItem("access_token", loginData.access_token);
       localStorage.setItem("token_type", loginData.token_type);
+      localStorage.setItem("user_id", loginData.user_id);
 
       setShowFacialModal(false);
       setIsExiting(true);
@@ -131,7 +143,9 @@ const LoginPage = () => {
         navigate("/home");
       }, 400);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error en la verificación facial");
+      const errorMessage = err instanceof Error ? err.message : "Error en la verificación facial";
+      setError(errorMessage);
+      console.error("❌ Error en verificación facial:", errorMessage);
     } finally {
       setIsVerifyingFacial(false);
     }
@@ -234,10 +248,16 @@ const LoginPage = () => {
             </p>
           </div>
 
-          {/* Mensaje de error */}
+          {/* Mensaje de error - Mejorado */}
           {error && (
-            <div className="mb-6 opacity-0 animate-slide-up animation-fill-both p-4 bg-red-500/10 border border-red-500/20 rounded-lg">
-              <p className="text-red-500 text-sm">{error}</p>
+            <div className="mb-6 opacity-0 animate-slide-up animation-fill-both p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-start gap-3">
+              <svg className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+              </svg>
+              <div>
+                <p className="text-red-500 text-sm font-semibold">❌ Error</p>
+                <p className="text-red-500 text-sm mt-1">{error}</p>
+              </div>
             </div>
           )}
 
@@ -382,15 +402,16 @@ const LoginPage = () => {
         </div>
       </div>
 
-      {/* Modal de Verificación Facial */}
+      {/* Modal de Verificación Facial - OBLIGATORIO para completar login */}
       <FacialCaptureModal
         isOpen={showFacialModal}
         onCapture={handleFacialVerification}
         onClose={() => setShowFacialModal(false)}
         isLoading={isVerifyingFacial}
         mode="verify"
-        title="Verificación Facial"
-        description="Por favor, mire directamente a la cámara y parpadee 3 veces para completar el login"
+        title="🔐 Verificación Facial - Paso Obligatorio"
+        description="Por favor, mire directamente a la cámara y parpadee 3 veces para completar el login de forma segura"
+        authToken={loginData?.access_token || ""}
       />
     </div>
   );

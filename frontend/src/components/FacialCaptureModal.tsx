@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { AlertCircle, Loader, CheckCircle } from 'lucide-react';
-import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 
 interface FacialCaptureModalProps {
   isOpen: boolean;
@@ -10,14 +10,7 @@ interface FacialCaptureModalProps {
   mode: 'capture' | 'verify';
   title?: string;
   description?: string;
-}
-
-interface FaceBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  confidence: number;
+  authToken?: string;
 }
 
 const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
@@ -26,8 +19,9 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
   onClose,
   isLoading = false,
   mode = 'capture',
-  title = 'Captura Facial',
-  description = 'Por favor, mire directamente a la cámara y parpadee 3 veces',
+  title = '📸 Registro Facial - Paso Obligatorio',
+  description = 'Por favor, mire directamente a la cámara y parpadee 3 veces para completar su registro de forma segura',
+  authToken = '',
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -40,13 +34,14 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
   const [instructions, setInstructions] = useState('Solicitando acceso a la cámara...');
   const [eyesClosed, setEyesClosed] = useState(false);
   const [faceDetected, setFaceDetected] = useState(false);
-  const [faceBox, setFaceBox] = useState<FaceBox | null>(null);
-  const [eyesDarkPercentage, setEyesDarkPercentage] = useState(0);
+  const [eyeOpenRatio, setEyeOpenRatio] = useState(0);
   const [diagnosticMessage, setDiagnosticMessage] = useState('');
+  
+  // References
   const prevEyesClosedRef = useRef(false);
-  const faceDetectorRef = useRef<FaceDetector | null>(null);
+  const faceLandmarkerRef = useRef<FaceLandmarker | null>(null);
   const stableBlinkCountRef = useRef(0);
-  const prevOscuridadRef = useRef(0);
+  const eyeOpenRatioRef = useRef(0);
   const frameCountRef = useRef(0);
 
   // Solicitar acceso a la cámara
@@ -59,6 +54,10 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
         setBlinkCount(0);
         setIsCaptured(false);
         setCapturedImage('');
+        stableBlinkCountRef.current = 0;
+        prevEyesClosedRef.current = false;
+        eyeOpenRatioRef.current = 0;
+        frameCountRef.current = 0;
         
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
@@ -71,12 +70,12 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           setCameraPermission('granted');
-          setInstructions('Cámara lista. Acércate a la cámara y parpadea 3 veces.');
+          setInstructions('✓ Cámara lista. Acércate a la cámara y parpadea 3 veces lentamente.');
         }
       } catch (err) {
         setCameraPermission('denied');
         setError('No se pudo acceder a la cámara. Por favor, verifica los permisos.');
-        setInstructions('Error: No se pudo acceder a la cámara');
+        setInstructions('❌ Error: No se pudo acceder a la cámara');
       }
     };
 
@@ -90,7 +89,7 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
     };
   }, [isOpen]);
 
-  // Detección de rostros con MediaPipe Face Detection
+  // Detección de rostros y puntos faciales con MediaPipe FaceLandmarker
   useEffect(() => {
     if (!isOpen || cameraPermission !== 'granted' || isCaptured) return;
 
@@ -98,21 +97,22 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
 
     const initializeMediaPipe = async () => {
       try {
-        console.log('[MediaPipe] Iniciando...');
+        console.log('[MediaPipe] Iniciando FaceLandmarker...');
         const vision = await FilesetResolver.forVisionTasks(
           'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
         );
         
         console.log('[MediaPipe] FilesetResolver cargado');
         
-        faceDetectorRef.current = await FaceDetector.createFromOptions(vision, {
+        faceLandmarkerRef.current = await FaceLandmarker.createFromOptions(vision, {
           baseOptions: {
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
           },
-          runningMode: 'VIDEO'
+          runningMode: 'VIDEO',
+          numFaces: 1,
         });
         
-        console.log('[MediaPipe] Face Detector initialized exitosamente');
+        console.log('[MediaPipe] FaceLandmarker initialized exitosamente');
       } catch (error) {
         console.error('[MediaPipe] Error inicializando:', error);
         setError('Error inicializando detección facial. Por favor recarga la página.');
@@ -120,222 +120,203 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
     };
 
     const detectFaceAndBlinks = async () => {
-      if (!videoRef.current || !faceDetectorRef.current) {
-        console.log('[Detect] Video o faceDetector no disponible');
+      if (!videoRef.current || !faceLandmarkerRef.current) {
         return;
       }
 
       const video = videoRef.current;
       
-      // Validar que el video esté listo con dimensiones válidas
       if (video.videoWidth === 0 || video.videoHeight === 0) {
-        console.log('[Detect] Video aún no está listo - esperando...');
         animationFrameId = requestAnimationFrame(detectFaceAndBlinks);
         return;
       }
 
       try {
-        const detections = faceDetectorRef.current.detectForVideo(video, performance.now());
-        console.log('[Detect] Detecciones obtenidas:', detections.detections?.length || 0);
+        const results = faceLandmarkerRef.current.detectForVideo(video, performance.now());
 
-        if (detections.detections && detections.detections.length > 0) {
-          const detection = detections.detections[0];
-          console.log('[Face] Detección encontrada');
+        if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+          const landmarks = results.faceLandmarks[0];
+          console.log('[Face] Rostro detectado con landmarks');
           
-          // Obtener bbox en coordenadas de video
-          const video = videoRef.current;
-          const bboxNorm = detection.boundingBox;
+          setFaceDetected(true);
+
+          if (blinkCount === 0) {
+            setInstructions('✓ Rostro detectado | Parpadea lentamente 3 veces para continuar');
+          }
+
+          // DETECCIÓN DE PARPADEOS usando landmarks de ojos
+          // Eye landmarks indices:
+          // Left eye: top=159, bottom=145, left=133, right=33
+          // Right eye: top=386, bottom=374, left=362, right=263
           
-          if (bboxNorm) {
-            let x = bboxNorm.originX;
-            let y = bboxNorm.originY;
-            let width = bboxNorm.width;
-            let height = bboxNorm.height;
-            
-            // Verificar si las coordenadas ya están en píxeles o están normalizadas
-            // Si están entre 0-1, multiplicar por dimensiones del video
-            if (x >= 0 && x <= 1 && width >= 0 && width <= 1) {
-              x = bboxNorm.originX * video.videoWidth;
-              y = bboxNorm.originY * video.videoHeight;
-              width = bboxNorm.width * video.videoWidth;
-              height = bboxNorm.height * video.videoHeight;
-            }
-            
-            // Validar que las coordenadas tengan sentido
-            if (x < 0 || y < 0 || width <= 0 || height <= 0 || x >= video.videoWidth || y >= video.videoHeight) {
-              console.log('[Face] Coordenadas inválidas - saltando');
-              animationFrameId = requestAnimationFrame(detectFaceAndBlinks);
-              return;
-            }
-            
-            console.log(`[Face] BBox: x=${x.toFixed(0)}, y=${y.toFixed(0)}, w=${width.toFixed(0)}, h=${height.toFixed(0)}`);
-            
-            setFaceDetected(true);
-            setFaceBox({
-              x,
-              y,
-              width,
-              height,
-              confidence: detection.categories?.[0]?.score || 0.85
-            });
+          const leftEyeTop = landmarks[159];
+          const leftEyeBottom = landmarks[145];
+          const rightEyeTop = landmarks[386];
+          const rightEyeBottom = landmarks[374];
 
-            // Mostrar instrucciones apropiadas cuando se detecta rostro
-            if (blinkCount === 0) {
-              setInstructions('✓ Rostro detectado | Parpadea lentamente 3 veces para continuar');
-            }
+          // Calcular distancia vertical de cada ojo (apertura ocular)
+          const leftEyeOpenness = Math.abs(leftEyeTop.y - leftEyeBottom.y);
+          const rightEyeOpenness = Math.abs(rightEyeTop.y - rightEyeBottom.y);
+          
+          // Promedio de apertura ocular normalizado (0-100)
+          const eyeOpenness = (leftEyeOpenness + rightEyeOpenness) / 2 * 1000;
+          const normalizedRatio = Math.max(0, Math.min(100, eyeOpenness));
+          
+          eyeOpenRatioRef.current = normalizedRatio;
+          setEyeOpenRatio(Math.round(normalizedRatio));
 
-              // Dibujar recuadro en overlay canvas
-            if (overlayCanvasRef.current) {
-              overlayCanvasRef.current.width = video.videoWidth;
-              overlayCanvasRef.current.height = video.videoHeight;
-              const ctx = overlayCanvasRef.current.getContext('2d');
-              if (ctx) {
-                ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
-                ctx.strokeStyle = '#22c55e';
-                ctx.lineWidth = 3;
-                
-                // Solo dibujar si las coordenadas son válidas
-                if (x >= 0 && y >= 0 && width > 0 && height > 0) {
-                  ctx.rect(x, y, width, height);
-                  ctx.stroke();
+          // Umbral de detección: > 20% = ojos abiertos, < 20% = ojos cerrados
+          const eyesAreOpen = normalizedRatio > 20;
+          const eyesWereClosed = prevEyesClosedRef.current;
+
+          frameCountRef.current++;
+          if (frameCountRef.current % 5 === 0) {
+            console.log(`[Eyes] Frame ${frameCountRef.current}: Ratio=${normalizedRatio.toFixed(1)}%, Open=${eyesAreOpen}, WasClosed=${eyesWereClosed}`);
+          }
+
+          // DETECCIÓN DE PARPADEO: transición de cerrados a abiertos
+          if (eyesAreOpen && eyesWereClosed) {
+            console.log(`[✓ PARPADEO CONFIRMADO!] Ratio cambió de closed (${(eyeOpenRatioRef.current - 5).toFixed(1)}%) a open (${normalizedRatio.toFixed(1)}%)`);
+            
+            stableBlinkCountRef.current += 1;
+            const newCount = stableBlinkCountRef.current;
+            
+            setBlinkCount(newCount);
+            console.log(`[✓ Blink #${newCount}/3 Detectado]`);
+            
+            prevEyesClosedRef.current = false;
+            
+            if (newCount >= 3) {
+              setInstructions('✅ ¡3 parpadeos detectados! Capturando imagen...');
+              setTimeout(() => captureImage(), 500);
+            } else {
+              setInstructions(`✓ Parpadeo #${newCount} detectado | Faltan ${3 - newCount} parpadeo(s) más`);
+            }
+          }
+
+          // Actualizar estado de ojos
+          prevEyesClosedRef.current = !eyesAreOpen;
+          setEyesClosed(!eyesAreOpen);
+
+          // Mensaje diagnóstico
+          if (!eyesAreOpen) {
+            setDiagnosticMessage('👁️ Ojos detectados como CERRADOS - Parpadea');
+          } else {
+            setDiagnosticMessage('✓ Ojos detectados como ABIERTOS - Parpadea');
+          }
+
+          // DIBUJAR LANDMARKS EN CANVAS
+          if (overlayCanvasRef.current) {
+            overlayCanvasRef.current.width = video.videoWidth;
+            overlayCanvasRef.current.height = video.videoHeight;
+            const ctx = overlayCanvasRef.current.getContext('2d');
+            if (ctx) {
+              ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+
+              // Dibujar todos los landmarks
+              landmarks.forEach((landmark, index) => {
+                const x = landmark.x * video.videoWidth;
+                const y = landmark.y * video.videoHeight;
+
+                // Colorear puntos específicos
+                let color = '#22c55e'; // Verde por defecto
+                let radius = 3;
+
+                // Destacar puntos de ojos
+                if (index === 159 || index === 145) {
+                  color = eyesAreOpen ? '#ff6b6b' : '#ffa500'; // Rojo para ojos abiertos, naranja para cerrados
+                  radius = 5;
+                } else if (index === 386 || index === 374) {
+                  color = eyesAreOpen ? '#ff6b6b' : '#ffa500';
+                  radius = 5;
                 }
-              }
-            }
-
-            // Detectar parpadeos usando cambio de oscuridad entre frames
-            if (canvasRef.current) {
-              const canvas = canvasRef.current;
-              const ctx = canvas.getContext('2d');
-              if (!ctx) return;
-
-              canvas.width = video.videoWidth;
-              canvas.height = video.videoHeight;
-              ctx.drawImage(video, 0, 0);
-
-              frameCountRef.current++;
-
-              // Usar toda la región del rostro detectado para mejor detección
-              const regionX = Math.max(0, x - width * 0.2);
-              const regionY = Math.max(0, y);
-              const regionWidth = Math.min(video.videoWidth - regionX, width * 1.4);
-              const regionHeight = Math.min(video.videoHeight - regionY, height * 0.6);
-
-              // Validar que la región sea válida
-              if (regionWidth <= 0 || regionHeight <= 0) {
-                console.log(`[Blink] Región inválida - saltando frame`);
-                animationFrameId = requestAnimationFrame(detectFaceAndBlinks);
-                return;
-              }
-
-              console.log(`[Blink] Frame: ${frameCountRef.current}, Region: ${regionWidth.toFixed(0)}x${regionHeight.toFixed(0)}`);
-
-              try {
-                const regionImageData = ctx.getImageData(regionX, regionY, regionWidth, regionHeight);
-                const data = regionImageData.data;
-
-                let sumaOscuridad = 0;
-                let pixelsAnalizados = 0;
-
-                // Analizar cada píxel
-                for (let i = 0; i < data.length; i += 4) {
-                  const r = data[i];
-                  const g = data[i + 1];
-                  const b = data[i + 2];
-                  
-                  // Calcular luminancia (0-255)
-                  const luminancia = r * 0.299 + g * 0.587 + b * 0.114;
-                  
-                  // Invertir: 0 = blanco, 255 = negro
-                  const oscuridad = 255 - luminancia;
-                  sumaOscuridad += oscuridad;
-                  pixelsAnalizados++;
-                }
-
-                // Oscuridad promedio (0-255)
-                const oscuridadPromedio = pixelsAnalizados > 0 ? sumaOscuridad / pixelsAnalizados : 0;
-                const oscuridadPorcentaje = (oscuridadPromedio / 255) * 100;
-
-                setEyesDarkPercentage(Math.round(oscuridadPorcentaje));
-
-                console.log(`[Blink] Oscuridad: ${oscuridadPorcentaje.toFixed(2)}% | Prev: ${prevOscuridadRef.current.toFixed(2)}`);
-
-                // DETECTAR PARPADEO: cambio súbito en oscuridad
-                // Cuando parpadeas, la región se oscurece rápidamente (ojos se cierran)
-                // Luego se vuelve a aclarar (ojos abren)
-                const cambioOscuridad = Math.abs(oscuridadPorcentaje - prevOscuridadRef.current);
-
-                if (frameCountRef.current % 5 === 0) {
-                  console.log(`[Blink] Cambio de oscuridad: ${cambioOscuridad.toFixed(2)}%`);
-                }
-
-                // Si hay un cambio grande de oscuridad a claro = parpadeo
-                if (prevOscuridadRef.current > 50 && oscuridadPorcentaje < 40 && cambioOscuridad > 15) {
-                  console.log('[BLINK DETECTADO!] Transición de claro a oscuro');
-                  setDiagnosticMessage('👁️ Ojos cerrados - abriendo...');
-                } else if (prevOscuridadRef.current < 40 && oscuridadPorcentaje > 50 && cambioOscuridad > 15) {
-                  console.log('[PARPADEO CONFIRMADO!] Transición de oscuro a claro');
-                  
-                  stableBlinkCountRef.current += 1;
-                  const newCount = stableBlinkCountRef.current;
-                  
-                  setBlinkCount(newCount);
-                  console.log(`[✓ Blink Detected] Count: ${newCount}/3`);
-                  
-                  if (newCount >= 3) {
-                    setInstructions('✅ ¡3 parpadeos detectados! Capturando imagen...');
-                    setTimeout(() => captureImage(), 500);
-                  } else {
-                    setInstructions(`✓ Parpadeo #${newCount} detectado | Faltan ${3 - newCount} parpadeo(s) más`);
-                  }
-                } else if (
-                  // Detectar parpadeo rápido: cambio muy grande y rápido
-                  prevOscuridadRef.current < 35 && 
-                  oscuridadPorcentaje > 55 && 
-                  cambioOscuridad > 20
+                // Puntos de rostro principal
+                else if (
+                  index === 10 || index === 152 || index === 21 || index === 251 || // Contorno principal
+                  index === 200 || index === 199 || index === 175 || index === 171 || // Mejillas
+                  index === 50 || index === 280 // Frente
                 ) {
-                  console.log('[PARPADEO RÁPIDO DETECTADO!] Cambio > 20%');
-                  
-                  stableBlinkCountRef.current += 1;
-                  const newCount = stableBlinkCountRef.current;
-                  
-                  setBlinkCount(newCount);
-                  console.log(`[✓ Fast Blink] Count: ${newCount}/3`);
-                  
-                  if (newCount >= 3) {
-                    setInstructions('✅ ¡3 parpadeos detectados! Capturando imagen...');
-                    setTimeout(() => captureImage(), 500);
+                  color = '#00bcd4';
+                  radius = 4;
+                }
+
+                // Dibujar punto
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(x, y, radius, 0, 2 * Math.PI);
+                ctx.fill();
+              });
+
+              // Dibujar conexiones entre puntos clave (contorno de cara)
+              const contourIndices = [
+                10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109, 10
+              ];
+
+              ctx.strokeStyle = '#00bcd4';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              contourIndices.forEach((idx, i) => {
+                if (idx < landmarks.length) {
+                  const x = landmarks[idx].x * video.videoWidth;
+                  const y = landmarks[idx].y * video.videoHeight;
+                  if (i === 0) {
+                    ctx.moveTo(x, y);
                   } else {
-                    setInstructions(`✓ Parpadeo #${newCount} detectado | Faltan ${3 - newCount} parpadeo(s) más`);
+                    ctx.lineTo(x, y);
                   }
                 }
+              });
+              ctx.stroke();
 
-                // Establecer diagnóstico
-                if (oscuridadPorcentaje < 30) {
-                  setDiagnosticMessage('👀 Ojos abiertos - Parpadea lentamente');
-                } else if (oscuridadPorcentaje < 50) {
-                  setDiagnosticMessage('👁️ Cerrando ojos...');
-                } else {
-                  setDiagnosticMessage('👁️ Ojos cerrados - Abriendo...');
+              // Dibujar conexiones de ojos
+              const leftEyeIndices = [133, 173, 157, 158, 159, 160, 161, 246, 33];
+              const rightEyeIndices = [362, 398, 384, 385, 386, 387, 388, 466, 263];
+
+              ctx.strokeStyle = eyesAreOpen ? '#ff6b6b' : '#ffa500';
+              ctx.lineWidth = 2;
+
+              // Dibujar ojo izquierdo
+              ctx.beginPath();
+              leftEyeIndices.forEach((idx, i) => {
+                if (idx < landmarks.length) {
+                  const x = landmarks[idx].x * video.videoWidth;
+                  const y = landmarks[idx].y * video.videoHeight;
+                  if (i === 0) {
+                    ctx.moveTo(x, y);
+                  } else {
+                    ctx.lineTo(x, y);
+                  }
                 }
+              });
+              ctx.closePath();
+              ctx.stroke();
 
-                prevOscuridadRef.current = oscuridadPorcentaje;
-                prevEyesClosedRef.current = oscuridadPorcentaje > 50;
-                setEyesClosed(oscuridadPorcentaje > 50);
-
-              } catch (e) {
-                console.log('[Blink] Error al analizar imagen:', e);
-              }
+              // Dibujar ojo derecho
+              ctx.beginPath();
+              rightEyeIndices.forEach((idx, i) => {
+                if (idx < landmarks.length) {
+                  const x = landmarks[idx].x * video.videoWidth;
+                  const y = landmarks[idx].y * video.videoHeight;
+                  if (i === 0) {
+                    ctx.moveTo(x, y);
+                  } else {
+                    ctx.lineTo(x, y);
+                  }
+                }
+              });
+              ctx.closePath();
+              ctx.stroke();
             }
           }
         } else {
           // No face detected
           console.log('[Face] Sin detecciones');
           setFaceDetected(false);
-          setFaceBox(null);
           setEyesClosed(false);
-          setEyesDarkPercentage(0);
+          setEyeOpenRatio(0);
           setDiagnosticMessage('');
           prevEyesClosedRef.current = false;
+          eyeOpenRatioRef.current = 0;
 
           if (overlayCanvasRef.current) {
             const ctx = overlayCanvasRef.current.getContext('2d');
@@ -344,9 +325,8 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
             }
           }
           
-          // Solo mostrar mensaje de error cuando no hay rostro
           if (blinkCount === 0) {
-            setInstructions('⚠️ No se detecta rostro. Acércate más a la cámara y mira directamente hacia ella.');
+            setInstructions('⚠️ No hay rostro detectado. No se puede capturar.');
           }
         }
       } catch (error) {
@@ -357,7 +337,7 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
     };
 
     initializeMediaPipe().then(() => {
-      if (faceDetectorRef.current) {
+      if (faceLandmarkerRef.current) {
         animationFrameId = requestAnimationFrame(detectFaceAndBlinks);
       }
     });
@@ -370,11 +350,6 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
   }, [isOpen, cameraPermission, isCaptured]);
 
   const captureImage = () => {
-    if (videoRef.current && canvasRef.current && !faceDetected) {
-      setError('No hay rostro detectado. No se puede capturar.');
-      return;
-    }
-
     if (videoRef.current && canvasRef.current) {
       const context = canvasRef.current.getContext('2d');
       if (context) {
@@ -397,15 +372,14 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
     setIsCaptured(false);
     setCapturedImage('');
     setEyesClosed(false);
-    setEyesDarkPercentage(0);
+    setEyeOpenRatio(0);
     setDiagnosticMessage('');
     prevEyesClosedRef.current = false;
-    prevOscuridadRef.current = 0;
+    eyeOpenRatioRef.current = 0;
     frameCountRef.current = 0;
     stableBlinkCountRef.current = 0;
     setFaceDetected(false);
-    setFaceBox(null);
-    setInstructions('Cámara lista. Acércate a la cámara y parpadea lentamente 3 veces.');
+    setInstructions('✓ Cámara lista. Acércate a la cámara y parpadea 3 veces lentamente.');
   };
 
   const handleClose = () => {
@@ -429,7 +403,7 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
           <p className="text-muted-foreground text-base">{description}</p>
         </div>
 
-        {/* Video con detección */}
+        {/* Video con detección de landmarks */}
         <div className="relative mb-8 rounded-2xl overflow-hidden bg-black aspect-video flex items-center justify-center border-2 border-coral/30">
           {!isCaptured ? (
             <>
@@ -440,7 +414,7 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
                 muted
                 className="w-full h-full object-cover"
               />
-              {/* Overlay con detección de rostro */}
+              {/* Overlay con landmarks faciales */}
               <canvas
                 ref={overlayCanvasRef}
                 className="absolute inset-0 w-full h-full"
@@ -469,22 +443,22 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
             </div>
           )}
 
-          {/* Indicador de humedad ocular / oscuridad de ojos */}
+          {/* Indicador de apertura ocular */}
           {!isCaptured && cameraPermission === 'granted' && faceDetected && (
             <div className="absolute bottom-6 right-6 bg-black/80 text-white px-4 py-2 rounded-lg text-sm border border-blue-500/50 backdrop-blur">
               <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold">Ojos: {eyeOpenRatio}%</span>
                 <div className="w-32 h-4 bg-gray-700 rounded-full overflow-hidden">
                   <div 
-                    className={`h-full transition-all ${eyesDarkPercentage < 30 ? 'bg-green-500' : eyesDarkPercentage < 50 ? 'bg-yellow-500' : 'bg-red-500'}`}
-                    style={{ width: `${Math.min(eyesDarkPercentage, 100)}%` }}
+                    className={`h-full transition-all ${eyeOpenRatio > 20 ? 'bg-red-500' : 'bg-orange-500'}`}
+                    style={{ width: `${Math.min(eyeOpenRatio, 100)}%` }}
                   ></div>
                 </div>
-                <span className="text-xs">{eyesDarkPercentage}%</span>
               </div>
             </div>
           )}
 
-          {/* Mensaje de diagnóstico - consejos para el usuario */}
+          {/* Mensaje de diagnóstico */}
           {!isCaptured && cameraPermission === 'granted' && faceDetected && diagnosticMessage && (
             <div className="absolute bottom-6 left-6 bg-black/80 text-white px-4 py-3 rounded-lg text-sm border border-yellow-500/50 backdrop-blur max-w-xs">
               {diagnosticMessage}
@@ -498,12 +472,12 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
               {faceDetected ? (
                 <span className="flex items-center gap-2 text-green-500">
                   <span className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></span>
-                  Rostro detectado ✓
+                  ✓ Rostro detectado
                 </span>
               ) : (
                 <span className="flex items-center gap-2 text-orange-500">
                   <span className="w-3 h-3 bg-orange-500 rounded-full animate-pulse"></span>
-                  Sin rostro
+                  No hay rostro detectado. No se puede capturar.
                 </span>
               )}
             </div>
@@ -521,15 +495,15 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
         <div className="mb-8 p-4 bg-secondary/50 rounded-xl text-center border border-border">
           <p className="text-base text-foreground font-medium">{instructions}</p>
           
-          {/* Instrucciones detalladas si no detecta parpadeos */}
+          {/* Instrucciones detalladas */}
           {faceDetected && blinkCount === 0 && !isCaptured && (
             <div className="mt-4 pt-4 border-t border-border text-sm text-muted-foreground">
               <p className="mb-2"><strong>💡 Consejos para detectar parpadeos:</strong></p>
               <ul className="text-left space-y-1 text-xs">
                 <li>✓ Asegúrate de que haya buena iluminación en tu cara</li>
-                <li>✓ Mira fijo a la cámara y parpadea lentamente</li>
-                <li>✓ El parpadeo debe ser natural, no muy rápido ni muy lento</li>
-                <li>✓ Mantén el rostro dentro del recuadro verde</li>
+                <li>✓ Mira fijo a la cámara y parpadea lentamente y naturalmente</li>
+                <li>✓ La máscara de puntos debe verse estable alrededor de tu rostro</li>
+                <li>✓ Los puntos de los ojos deben cambiar de color cuando parpadees</li>
               </ul>
             </div>
           )}
@@ -569,16 +543,17 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
             <>
               <button
                 onClick={handleClose}
-                className="flex-1 px-6 py-3 border border-border rounded-xl text-foreground hover:bg-secondary transition-colors font-medium"
+                disabled={isLoading}
+                className="flex-1 px-6 py-3 border border-border rounded-xl text-foreground hover:bg-secondary transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Cancelar
               </button>
               {cameraPermission === 'denied' && (
                 <button
                   onClick={handleClose}
-                  className="flex-1 px-6 py-3 bg-coral text-white rounded-xl font-semibold hover:bg-coral/80 transition-colors"
+                  className="flex-1 px-6 py-3 bg-red-600 text-white rounded-xl font-semibold hover:bg-red-700 transition-colors"
                 >
-                  Cerrar
+                  ❌ Sin acceso a cámara
                 </button>
               )}
             </>
@@ -586,14 +561,15 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
             <>
               <button
                 onClick={handleRetake}
-                className="flex-1 px-6 py-3 border border-border rounded-xl text-foreground hover:bg-secondary transition-colors font-medium"
+                disabled={isLoading}
+                className="flex-1 px-6 py-3 border border-border rounded-xl text-foreground hover:bg-secondary transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Reintentar
+                🔄 Reintentar
               </button>
               <button
                 onClick={handleClose}
                 disabled={isLoading}
-                className="flex-1 px-6 py-3 bg-coral text-white rounded-xl font-semibold hover:bg-coral/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3"
+                className="flex-1 px-6 py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3"
               >
                 {isLoading ? (
                   <>
@@ -603,7 +579,7 @@ const FacialCaptureModal: React.FC<FacialCaptureModalProps> = ({
                 ) : (
                   <>
                     <CheckCircle className="w-5 h-5" />
-                    Continuar
+                    Continuar ✓
                   </>
                 )}
               </button>

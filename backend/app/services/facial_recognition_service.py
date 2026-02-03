@@ -194,7 +194,7 @@ class FacialRecognitionService:
             if not user_images:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="El usuario no tiene rostro registrado"
+                    detail="No tiene rostro registrado. Por favor, registre su rostro primero en el perfil."
                 )
             
             # Detectar rostro en la imagen actual
@@ -203,7 +203,7 @@ class FacialRecognitionService:
             if not detection_result["face_detected"]:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="No se detectó rostro en la imagen"
+                    detail="No se detectó rostro en la imagen. Asegúrese de estar mirando a la cámara."
                 )
             
             # Verificar liveness (evitar fotos con YOLO)
@@ -211,7 +211,7 @@ class FacialRecognitionService:
             if not liveness_check["is_alive"]:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Verificación fallida: {liveness_check['reason']}"
+                    detail=f"Verificación de liveness fallida: {liveness_check['reason']}"
                 )
             
             # Comparar con imágenes registradas usando face_recognition
@@ -220,14 +220,14 @@ class FacialRecognitionService:
             if verification_result["match"]:
                 return {
                     "verified": True,
-                    "message": "Rostro verificado correctamente",
+                    "message": "✅ Rostro verificado correctamente. Acceso permitido.",
                     "confidence": verification_result["confidence"],
                     "liveness": liveness_check
                 }
             else:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="El rostro no coincide con el registrado"
+                    detail="❌ El rostro no coincide con el registrado. Intente de nuevo."
                 )
         
         except HTTPException:

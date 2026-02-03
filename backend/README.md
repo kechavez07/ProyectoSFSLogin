@@ -1,7 +1,7 @@
 # SFS Login Backend
 
 Backend de autenticación con FastAPI, JWT y Firebase con soporte para doble factor y reconocimiento facial.
-
+Kechavez07.
 ## Estructura del Proyecto
 
 ```

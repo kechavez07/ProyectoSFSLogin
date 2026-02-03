@@ -1,11 +1,24 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckCircle2, PartyPopper, Sparkles, Home, ArrowRight } from "lucide-react";
+import { CheckCircle2, PartyPopper, Sparkles, Home, ArrowRight, Mail, User, Calendar, Lock, Zap } from "lucide-react";
+
+interface UserData {
+  user_id: string;
+  email: string;
+  username: string;
+  full_name: string;
+  is_active: boolean;
+  two_factor_enabled: boolean;
+  facial_recognition_enabled: boolean;
+  created_at: string;
+}
 
 const HomePage = () => {
   const navigate = useNavigate();
   const [showContent, setShowContent] = useState(false);
   const [confetti, setConfetti] = useState<Array<{ id: number; left: number; delay: number; color: string }>>([]);
+  const [userData, setUserData] = useState<UserData | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     // Mostrar contenido con delay
@@ -20,7 +33,39 @@ const HomePage = () => {
       color: colors[Math.floor(Math.random() * colors.length)],
     }));
     setConfetti(newConfetti);
-  }, []);
+
+    // Obtener datos del usuario
+    const fetchUserData = async () => {
+      try {
+        const token = localStorage.getItem("access_token");
+        if (!token) {
+          navigate("/login");
+          return;
+        }
+
+        const response = await fetch("http://localhost:8000/api/users/me", {
+          method: "GET",
+          headers: {
+            "Authorization": `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          setUserData(data);
+        } else if (response.status === 401) {
+          navigate("/login");
+        }
+      } catch (error) {
+        console.error("Error fetching user data:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchUserData();
+  }, [navigate]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-secondary to-background relative overflow-hidden">
@@ -112,39 +157,123 @@ const HomePage = () => {
           ¡Bienvenido! Estás listo para explorar un mundo de posibilidades creativas.
         </p>
 
-        {/* Card de bienvenida */}
+        {/* Card de perfil del usuario */}
         <div
-          className={`bg-card/80 backdrop-blur-sm border border-border rounded-2xl p-8 max-w-lg w-full shadow-xl transition-all duration-700 delay-600 ${
+          className={`bg-card/80 backdrop-blur-sm border border-border rounded-2xl p-8 max-w-2xl w-full shadow-xl transition-all duration-700 delay-600 ${
             showContent ? "opacity-100 translate-y-0" : "opacity-0 translate-y-10"
           }`}
         >
-          <div className="flex items-center gap-4 mb-6">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-coral to-coral-dark flex items-center justify-center">
-              <Home className="w-7 h-7 text-white" />
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-coral"></div>
             </div>
-            <div>
-              <h3 className="font-display text-xl font-semibold text-foreground">Tu Dashboard</h3>
-              <p className="text-muted-foreground text-sm">Explora todas las funcionalidades</p>
-            </div>
-          </div>
+          ) : userData ? (
+            <>
+              {/* Encabezado del perfil */}
+              <div className="flex items-start justify-between mb-8 pb-6 border-b border-border">
+                <div className="flex items-center gap-4">
+                  <div className="w-16 h-16 rounded-full bg-gradient-to-br from-coral to-coral-dark flex items-center justify-center">
+                    <User className="w-8 h-8 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="font-display text-2xl font-bold text-foreground">{userData.full_name}</h3>
+                    <p className="text-muted-foreground">@{userData.username}</p>
+                  </div>
+                </div>
+                <div className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                  userData.is_active 
+                    ? "bg-green-100 text-green-700" 
+                    : "bg-red-100 text-red-700"
+                }`}>
+                  {userData.is_active ? "Activo" : "Inactivo"}
+                </div>
+              </div>
 
-          <div className="space-y-4">
-            {["Proyectos creativos", "Colaboraciones", "Configuración"].map((item, i) => (
-              <button
-                key={item}
-                className={`w-full p-4 rounded-xl bg-secondary hover:bg-muted flex items-center justify-between group transition-all duration-300 hover:scale-[1.02] hover:shadow-md opacity-0 animate-fade-in animation-fill-both`}
-                style={{ animationDelay: `${700 + i * 100}ms` }}
-              >
-                <span className="font-medium text-foreground">{item}</span>
-                <ArrowRight className="w-5 h-5 text-muted-foreground group-hover:text-coral group-hover:translate-x-1 transition-all duration-300" />
-              </button>
-            ))}
-          </div>
+              {/* Información del usuario */}
+              <div className="space-y-4">
+                {/* Email */}
+                <div className="flex items-center gap-4 p-4 rounded-lg bg-secondary hover:bg-muted transition-colors">
+                  <Mail className="w-5 h-5 text-coral flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Email</p>
+                    <p className="text-sm font-medium text-foreground break-all">{userData.email}</p>
+                  </div>
+                </div>
+
+                {/* Usuario ID */}
+                <div className="flex items-center gap-4 p-4 rounded-lg bg-secondary hover:bg-muted transition-colors">
+                  <User className="w-5 h-5 text-coral flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground uppercase tracking-wide">ID de Usuario</p>
+                    <p className="text-sm font-medium text-foreground font-mono truncate">{userData.user_id}</p>
+                  </div>
+                </div>
+
+                {/* Fecha de creación */}
+                <div className="flex items-center gap-4 p-4 rounded-lg bg-secondary hover:bg-muted transition-colors">
+                  <Calendar className="w-5 h-5 text-coral flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Miembro desde</p>
+                    <p className="text-sm font-medium text-foreground">
+                      {new Date(userData.created_at).toLocaleDateString("es-ES", {
+                        year: "numeric",
+                        month: "long",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Seguridad - Dos factores */}
+                <div className="flex items-center gap-4 p-4 rounded-lg bg-secondary hover:bg-muted transition-colors">
+                  <Lock className="w-5 h-5 text-coral flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Autenticación en dos pasos</p>
+                    <p className={`text-sm font-medium ${userData.two_factor_enabled ? "text-green-600" : "text-yellow-600"}`}>
+                      {userData.two_factor_enabled ? "✓ Habilitado" : "○ Deshabilitado"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Reconocimiento facial */}
+                <div className="flex items-center gap-4 p-4 rounded-lg bg-secondary hover:bg-muted transition-colors">
+                  <Zap className="w-5 h-5 text-coral flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Reconocimiento facial</p>
+                    <p className={`text-sm font-medium ${userData.facial_recognition_enabled ? "text-green-600" : "text-yellow-600"}`}>
+                      {userData.facial_recognition_enabled ? "✓ Habilitado" : "○ Deshabilitado"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Botones de acción */}
+              <div className="grid grid-cols-2 gap-4 mt-8 pt-6 border-t border-border">
+                <button className="p-4 rounded-xl bg-secondary hover:bg-muted flex items-center justify-between group transition-all duration-300 hover:scale-[1.02]">
+                  <span className="font-medium text-foreground">Editar Perfil</span>
+                  <ArrowRight className="w-5 h-5 text-muted-foreground group-hover:text-coral group-hover:translate-x-1 transition-all duration-300" />
+                </button>
+                <button className="p-4 rounded-xl bg-secondary hover:bg-muted flex items-center justify-between group transition-all duration-300 hover:scale-[1.02]">
+                  <span className="font-medium text-foreground">Configuración</span>
+                  <ArrowRight className="w-5 h-5 text-muted-foreground group-hover:text-coral group-hover:translate-x-1 transition-all duration-300" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="text-center py-8">
+              <p className="text-muted-foreground">No se pudieron cargar los datos del usuario</p>
+            </div>
+          )}
         </div>
 
         {/* Botón de cerrar sesión */}
         <button
-          onClick={() => navigate("/")}
+          onClick={() => {
+            localStorage.removeItem("access_token");
+            navigate("/login");
+          }}
           className={`mt-8 px-8 py-3 rounded-full bg-transparent border-2 border-coral text-coral font-semibold hover:bg-coral hover:text-white transition-all duration-300 hover:scale-105 hover:shadow-lg hover:shadow-coral/30 opacity-0 animate-fade-in animation-delay-800 animation-fill-both`}
         >
           Cerrar sesión

@@ -170,13 +170,15 @@ async def verify_face(
             "message": result["message"],
             "confidence": result.get("confidence", 0.9)
         }
-    
-    except HTTPException:
-        raise
+    except HTTPException as he:
+        # Re-lanzar excepciones HTTP con código apropiado
+        print(f"[FACIAL_VERIFY] HTTPException: {he.detail} (Status: {he.status_code})")
+        raise he
     except Exception as e:
+        print(f"[ERROR] verify_face: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail=f"Error en la verificación facial: {str(e)}"
         )
 
 
